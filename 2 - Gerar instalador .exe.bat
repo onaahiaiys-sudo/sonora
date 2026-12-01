@@ -12,6 +12,6 @@ if not exist node_modules (
 )
 call npm run dist
 echo.
-echo Pronto! O instalador .exe esta na pasta "release".
+echo Pronto! O executavel Sonora-Music.exe esta na pasta "release".
 start "" release
 pause

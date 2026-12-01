@@ -8,8 +8,7 @@ letras sincronizadas, modo vídeo, playlists próprias, timer para dormir e atal
 
 Vá na aba **Releases** deste repositório e baixe:
 
-- `Sonora-Music-Setup.exe` instalador
-- `Sonora-Music-Portable.exe` roda direto, sem instalar
+- `Sonora-Music.exe` executável único: abra com dois cliques, sem instalar nada
 
 Cada vez que o código muda, o GitHub Actions gera uma nova versão automaticamente.
 

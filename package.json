@@ -40,7 +40,6 @@
     ],
     "win": {
       "target": [
-        "nsis",
         "portable"
       ],
       "signAndEditExecutable": false
@@ -54,13 +53,8 @@
     "directories": {
       "output": "release"
     },
-    "nsis": {
-      "artifactName": "Sonora-Music-Setup.${ext}",
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
-    },
     "portable": {
-      "artifactName": "Sonora-Music-Portable.${ext}"
+      "artifactName": "Sonora-Music.${ext}"
     }
   },
   "author": "Sonora Music",
