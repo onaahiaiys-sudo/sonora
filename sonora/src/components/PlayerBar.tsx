@@ -37,7 +37,7 @@ export function PlayerBar() {
         </button>
         <div className="min-w-0">
           <div className="truncate text-sm font-medium">{t?.title ?? 'Nada tocando'}</div>
-          {t ? <ArtistLink name={t.artist} className="text-xs text-white/50" /> : <div className="text-xs text-white/50">Escolha uma música</div>}
+          {t ? <ArtistLink name={t.artist} id={t.artistId} className="text-xs text-white/50" /> : <div className="text-xs text-white/50">Escolha uma música</div>}
         </div>
         {t && (
           <div className="flex shrink-0 items-center">
@@ -76,6 +76,7 @@ export function PlayerBar() {
       <div className="flex w-[34%] items-center justify-end gap-0.5">
         <button onClick={() => t && s.setNowOpen(!s.nowOpen)} title="Letra" className={btn + (s.nowOpen ? 'text-accent' : 'text-white/60')}><Icon name="mic" /></button>
         <button onClick={() => { s.setVideoMode(!s.videoMode); if (t && !s.videoMode) s.setNowOpen(true) }} title="Modo vídeo" className={btn + (s.videoMode ? 'text-accent' : 'text-white/60')}><Icon name="video" /></button>
+        <button onClick={() => s.setMini(true)} title="Mini player" className={btn + 'text-white/60'}><Icon name="mini" /></button>
         <button onClick={s.toggleQueue} title="Fila (Q)" className={btn + (s.queueOpen ? 'text-accent' : 'text-white/60')}><Icon name="queue" /></button>
 
         <Menu trigger={(toggle) => (

@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain, session, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, session, shell, Tray, Menu, nativeImage } = require('electron')
 const path = require('path')
 const { startServer } = require('./server')
 const store = require('./store')
 const yt = require('./ytmusic')
 const lyrics = require('./lyrics')
+
+const REPO = 'onaahiaiys-sudo/sonora' // usado só para avisar de versões novas
 
 // Aceleração de hardware: ajuste do app (vale após reiniciar)
 if (store.get('hwAccel', true) === false) app.disableHardwareAcceleration()
@@ -13,7 +15,17 @@ app.userAgentFallback = app.userAgentFallback
   .replace(/\s*Electron\/\S+/i, '')
   .replace(/\s*sonora-music\/\S+/i, '')
 
+// Só uma janela do app por vez (e ela volta da bandeja se abrir de novo)
+if (!app.requestSingleInstanceLock()) app.quit()
+
 let win = null
+let tray = null
+let quitting = false
+let normalBounds = null
+const icon = nativeImage.createFromPath(path.join(__dirname, 'icon.png'))
+
+function showWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus() }
+const media = (cmd) => win && win.webContents.send('media', cmd)
 
 async function createWindow() {
   let url
@@ -23,7 +35,7 @@ async function createWindow() {
     url = `http://localhost:${port}`
   }
   win = new BrowserWindow({
-    width: 1320, height: 840, minWidth: 980, minHeight: 620,
+    width: 1320, height: 840, minWidth: 980, minHeight: 620, icon,
     backgroundColor: '#0c0c10', title: 'Sonora Music', autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -33,7 +45,23 @@ async function createWindow() {
     },
   })
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
+  win.on('close', (e) => {
+    if (!quitting && store.get('closeToTray', false)) { e.preventDefault(); win.hide() }
+  })
   win.loadURL(url)
+
+  tray = new Tray(icon.resize({ width: 16, height: 16 }))
+  tray.setToolTip('Sonora Music')
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Abrir Sonora', click: showWin },
+    { type: 'separator' },
+    { label: 'Tocar / pausar', click: () => media('play') },
+    { label: 'Próxima', click: () => media('next') },
+    { label: 'Anterior', click: () => media('prev') },
+    { type: 'separator' },
+    { label: 'Sair', click: () => { quitting = true; app.quit() } },
+  ]))
+  tray.on('click', () => (win.isVisible() ? win.hide() : showWin()))
 }
 
 function handle(channel, fn) {
@@ -68,6 +96,7 @@ function openLogin() {
   })
 }
 
+// ---------- YouTube Music ----------
 handle('yt:status', async () => ({ connected: !!store.getSecret('yt_cookie') }))
 handle('yt:login', async () => {
   const ok = await openLogin()
@@ -86,10 +115,60 @@ handle('yt:collection', (kind, id) => yt.collection(kind, id))
 handle('yt:search', (q) => yt.search(q))
 handle('yt:upnext', (id) => yt.upNext(id))
 handle('yt:like', (id, on) => yt.like(id, on))
+handle('yt:artist', (id) => yt.artist(id))
+handle('yt:suggest', (q) => yt.suggest(q))
+handle('yt:explore', () => yt.explore())
+handle('yt:create', (title, ids) => yt.ytCreate(title, ids))
+handle('yt:add', (id, ids) => yt.ytAdd(id, ids))
+handle('yt:remove', (id, ids) => yt.ytRemove(id, ids))
+handle('yt:subscribe', (id, on) => yt.subscribe(id, on))
 handle('lyrics:get', (q) => lyrics.get(q, yt))
+
+// ---------- app ----------
+const cmpVer = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number)
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0) }
+  return 0
+}
+const exePath = () => process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
+
+handle('app:info', async () => ({
+  version: app.getVersion(),
+  autostart: app.getLoginItemSettings().openAtLogin,
+  closeToTray: store.get('closeToTray', false),
+}))
+handle('app:setAutostart', async (on) => { app.setLoginItemSettings({ openAtLogin: !!on, path: exePath() }); return !!on })
+handle('app:setCloseToTray', async (on) => { store.set('closeToTray', !!on); return !!on })
+handle('app:openExternal', async (url) => { if (/^https:\/\//.test(String(url))) await shell.openExternal(url) })
+handle('app:mini', async (on) => {
+  if (!win) return
+  if (on) {
+    normalBounds = win.getBounds()
+    win.setMinimumSize(340, 150); win.setSize(400, 190); win.setAlwaysOnTop(true)
+  } else {
+    win.setAlwaysOnTop(false); win.setMinimumSize(980, 620)
+    if (normalBounds) win.setBounds(normalBounds)
+  }
+})
+handle('app:checkUpdate', async () => {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+    headers: { 'User-Agent': 'SonoraMusic', Accept: 'application/vnd.github+json' },
+  })
+  if (!r.ok) throw new Error('Não foi possível verificar atualizações (' + r.status + ')')
+  const j = await r.json()
+  const latest = String(j.tag_name || '').replace(/^v/, '')
+  const asset = (j.assets || []).find((a) => /\.exe$/i.test(a.name))
+  return {
+    current: app.getVersion(), latest,
+    newer: cmpVer(latest, app.getVersion()) > 0,
+    url: (asset && asset.browser_download_url) || j.html_url,
+  }
+})
 
 ipcMain.handle('store:get', (_e, k, d) => store.get(k, d))
 ipcMain.handle('store:set', (_e, k, v) => { store.set(k, v) })
 
+app.on('second-instance', showWin)
+app.on('before-quit', () => { quitting = true })
 app.whenReady().then(createWindow)
-app.on('window-all-closed', () => app.quit())
+app.on('window-all-closed', () => { if (quitting || !store.get('closeToTray', false)) app.quit() })

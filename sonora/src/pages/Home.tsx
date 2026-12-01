@@ -1,16 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import { useStore } from '../store'
 import { Card } from '../components/Card'
-import type { Item, Shelf, Track } from '../types'
-
-export function openItem(items: Item[], it: Item) {
-  const st = useStore.getState()
-  if (it.type === 'track') {
-    const tracks = items.filter((x): x is Track => x.type === 'track')
-    st.playQueue(tracks, tracks.indexOf(it))
-  } else st.setPage({ name: 'collection', kind: it.type, id: it.id })
-}
+import { openItem } from '../nav'
+import type { Shelf, Track } from '../types'
 
 export function ShelfRow({ shelf }: { shelf: Shelf }) {
   return (
@@ -26,7 +19,9 @@ export function ShelfRow({ shelf }: { shelf: Shelf }) {
 export function Home() {
   const connected = useStore((s) => s.connected)
   const history = useStore((s) => s.history)
+  const stats = useStore((s) => s.stats)
   const [shelves, setShelves] = useState<Shelf[] | null>(null)
+  const [mix, setMix] = useState<Shelf | null>(null)
   const [err, setErr] = useState('')
 
   const load = () => {
@@ -35,6 +30,15 @@ export function Home() {
   }
   useEffect(load, [connected])
 
+  // "Feito para você": rádio a partir da música que você mais ouviu
+  const top = useMemo(() => (Object.values(stats.tracks) as { t: Track; n: number }[]).sort((a, b) => b.n - a.n)[0]?.t, [stats])
+  useEffect(() => {
+    if (!top) return
+    api.upNext(top.videoId)
+      .then((more: Track[]) => setMix({ title: `Porque você ouve “${top.title}”`, items: more.filter((x) => x.videoId !== top.videoId).slice(0, 20) }))
+      .catch(() => {})
+  }, [top?.videoId])
+
   return (
     <div className="p-6">
       <h1 className="mb-1 text-2xl font-bold">Início</h1>
@@ -42,6 +46,7 @@ export function Home() {
         {connected ? 'Recomendações do seu YouTube Music.' : 'Conecte o YouTube Music em Ajustes para ver recomendações personalizadas.'}
       </p>
       {history.length > 0 && <ShelfRow shelf={{ title: 'Tocadas recentemente', items: history.slice(0, 20) }} />}
+      {mix && mix.items.length > 0 && <ShelfRow shelf={mix} />}
       {err && (
         <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm">
           Não foi possível carregar as recomendações: {err}

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, storage } from '../api'
 import { useStore, ACCENTS, RATES } from '../store'
+import type { UpdateInfo } from '../types'
 
 const KEYS: [string, string][] = [
   ['Espaço', 'Tocar / pausar'], ['N / P', 'Próxima / anterior'], ['← →', 'Voltar / avançar 5 s'],
@@ -42,6 +43,16 @@ export function Settings() {
   const [hw, setHw] = useState(true)
   const [hwChanged, setHwChanged] = useState(false)
   useEffect(() => { storage.get('hwAccel', true).then(setHw) }, [])
+  const [info, setInfo] = useState<{ version: string; autostart: boolean; closeToTray: boolean } | null>(null)
+  const [upd, setUpd] = useState<UpdateInfo | null>(null)
+  const [updMsg, setUpdMsg] = useState('')
+  useEffect(() => { api.appInfo().then(setInfo).catch(() => {}) }, [])
+  const checkUpdate = () => {
+    setUpdMsg('Verificando…'); setUpd(null)
+    api.checkUpdate()
+      .then((u) => { setUpd(u); setUpdMsg(u.newer ? '' : 'Você já está na versão mais recente.') })
+      .catch((e) => setUpdMsg(e.message))
+  }
 
   const run = async (fn: () => Promise<{ connected: boolean }>) => {
     setBusy(true); setErr('')
@@ -134,6 +145,20 @@ export function Settings() {
       <Section title="Compatibilidade">
         <Row title="Ativar aceleração de hardware" desc={hwChanged ? 'Feche e abra o Sonora de novo para aplicar.' : 'Desative se notar travamentos ou tela preta. Vale após reiniciar.'}>
           <Toggle on={hw} onChange={(v) => { setHw(v); setHwChanged(true); storage.set('hwAccel', v) }} label="Aceleração de hardware" />
+        </Row>
+      </Section>
+
+      <Section title="Aplicativo">
+        <Row title="Iniciar com o Windows">
+          <Toggle on={!!info?.autostart} onChange={(v) => api.setAutostart(v).then(() => setInfo((i) => i && { ...i, autostart: v }))} label="Iniciar com o Windows" />
+        </Row>
+        <Row title="Continuar tocando ao fechar a janela" desc="O app fica na bandeja do sistema (perto do relógio). Clique no ícone para abrir de novo, ou em Sair para fechar de vez.">
+          <Toggle on={!!info?.closeToTray} onChange={(v) => api.setCloseToTray(v).then(() => setInfo((i) => i && { ...i, closeToTray: v }))} label="Fechar para a bandeja" />
+        </Row>
+        <Row title={'Versão ' + (info?.version ?? '…')} desc={updMsg}>
+          {upd?.newer
+            ? <button onClick={() => api.openExternal(upd.url)} className="rounded-full bg-white px-4 py-2 text-sm font-medium text-black">Baixar v{upd.latest}</button>
+            : <button onClick={checkUpdate} className="rounded-full bg-white/10 px-4 py-2 text-sm">Verificar atualização</button>}
         </Row>
       </Section>
 

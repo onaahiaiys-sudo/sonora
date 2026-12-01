@@ -36,6 +36,8 @@ function toTrack(i) {
     album: i.album?.name || '',
     cover: pickThumb(i),
     duration: i.duration?.seconds ?? 0,
+    artistId: i.artists?.[0]?.channel_id || i.author?.channel_id || '',
+    albumId: i.album?.id || '',
     explicit: Array.isArray(i.badges) && i.badges.some((b) => /EXPLICIT/i.test(b?.icon_type || b?.icon?.icon_type || '')),
   }
 }
@@ -45,6 +47,11 @@ function normalize(i) {
   const it = i.item_type || ''
   const cls = i.type || ''
   if (cls === 'PlaylistPanelVideo' || it === 'song' || it === 'video') return toTrack(i)
+  if (it === 'artist' || it === 'library_artist') {
+    const id = i.id || i.endpoint?.payload?.browseId
+    if (!id) return null
+    return { type: 'artist', id, title: txt(i.name) || txt(i.title), subtitle: txt(i.subscribers) || txt(i.subtitle), cover: pickThumb(i) }
+  }
   if (it === 'album' || it === 'playlist' || it === 'endpoint') {
     const id = i.id || i.endpoint?.payload?.playlistId || i.endpoint?.payload?.browseId
     if (!id) return null
@@ -118,16 +125,16 @@ async function collection(kind, id) {
 async function search(q) {
   const y = await ensure()
   const items = (res, key) => flat(res?.[key]?.contents || res?.contents || [])
-  const [s, a, p] = await Promise.allSettled([
-    y.music.search(q, { type: 'song' }),
-    y.music.search(q, { type: 'album' }),
-    y.music.search(q, { type: 'playlist' }),
-  ])
-  const tracks = s.status === 'fulfilled' ? items(s.value, 'songs').map(normalize).filter((x) => x && x.type === 'track') : []
-  const collections = []
-  if (a.status === 'fulfilled') collections.push(...items(a.value, 'albums').map(normalize).filter((x) => x && x.type === 'album'))
-  if (p.status === 'fulfilled') collections.push(...items(p.value, 'playlists').map(normalize).filter((x) => x && x.type === 'playlist'))
-  return { tracks, collections }
+  const types = ['song', 'album', 'playlist', 'artist', 'video']
+  const keys = ['songs', 'albums', 'playlists', 'artists', 'videos']
+  const r = await Promise.allSettled(types.map((type) => y.music.search(q, { type })))
+  const get = (n) => (r[n].status === 'fulfilled' ? items(r[n].value, keys[n]).map(normalize).filter(Boolean) : [])
+  return {
+    tracks: get(0).filter((x) => x.type === 'track'),
+    collections: [...get(1).filter((x) => x.type === 'album'), ...get(2).filter((x) => x.type === 'playlist')],
+    artists: get(3).filter((x) => x.type === 'artist'),
+    videos: get(4).filter((x) => x.type === 'track'),
+  }
 }
 
 // "Tocar a seguir" / rádio: recomendações do próprio YouTube Music
@@ -150,4 +157,54 @@ async function like(videoId, on) {
   else await y.interact.removeRating(videoId)
 }
 
-module.exports = { like, home, library, collection, search, upNext, lyrics, reset }
+async function artist(id) {
+  const y = await ensure()
+  const a = await y.music.getArtist(id)
+  const h = a.header || {}
+  const sections = []
+  for (const sec of a.sections || []) {
+    const items = (sec.contents || []).map(normalize).filter(Boolean)
+    if (items.length) sections.push({ title: txt(sec.header?.title) || txt(sec.title) || '', items })
+  }
+  return {
+    id, name: txt(h.title) || h.name || '', cover: pickThumb(h),
+    subtitle: txt(h.subscribers) || String(h.subscription_button?.subscriber_count || ''),
+    channelId: h.subscription_button?.channel_id || id,
+    sections,
+  }
+}
+
+async function suggest(q) {
+  const y = await ensure()
+  const res = await y.music.getSearchSuggestions(q)
+  const out = []
+  for (const sec of res || []) for (const c of sec.contents || []) { const t = txt(c.suggestion) || txt(c.text); if (t) out.push(t) }
+  return [...new Set(out)].slice(0, 8)
+}
+
+async function explore() {
+  const y = await ensure()
+  const ex = await y.music.getExplore()
+  const shelves = []
+  for (const s of ex.sections || []) {
+    const items = (s.contents || []).map(normalize).filter(Boolean)
+    if (items.length) shelves.push({ title: txt(s.header?.title) || 'Explorar', items })
+  }
+  return shelves
+}
+
+// Playlists e seguidores na conta do YouTube Music
+async function ytCreate(title, videoIds) {
+  const y = await ensure()
+  const r = await y.playlist.create(title, videoIds)
+  return r?.playlist_id || r?.id || ''
+}
+async function ytAdd(id, videoIds) { const y = await ensure(); await y.playlist.addVideos(id, videoIds) }
+async function ytRemove(id, videoIds) { const y = await ensure(); await y.playlist.removeVideos(id, videoIds) }
+async function subscribe(channelId, on) {
+  const y = await ensure()
+  if (on) await y.interact.subscribe(channelId)
+  else await y.interact.unsubscribe(channelId)
+}
+
+module.exports = { artist, suggest, explore, ytCreate, ytAdd, ytRemove, subscribe, like, home, library, collection, search, upNext, lyrics, reset }

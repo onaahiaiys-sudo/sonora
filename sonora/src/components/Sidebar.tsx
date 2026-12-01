@@ -3,11 +3,13 @@ import { useStore } from '../store'
 import { Icon } from './Icon'
 import type { Page } from '../types'
 
-const NAV: { name: 'home' | 'search' | 'library' | 'liked' | 'settings'; label: string; icon: string }[] = [
+const NAV: { name: 'home' | 'explore' | 'search' | 'library' | 'liked' | 'stats' | 'settings'; label: string; icon: string }[] = [
   { name: 'home', label: 'Início', icon: 'home' },
+  { name: 'explore', label: 'Explorar', icon: 'explore' },
   { name: 'search', label: 'Buscar', icon: 'search' },
   { name: 'library', label: 'Biblioteca', icon: 'library' },
   { name: 'liked', label: 'Curtidas', icon: 'heart' },
+  { name: 'stats', label: 'Seu resumo', icon: 'chart' },
   { name: 'settings', label: 'Ajustes', icon: 'settings' },
 ]
 
@@ -23,7 +25,7 @@ export function Sidebar() {
       <div className="px-3 pb-4 pt-2 text-xl font-bold tracking-tight">Sonora</div>
       <div className="flex flex-col gap-1">
         {NAV.map((n) => {
-          const on = page.name === n.name || (n.name === 'library' && page.name === 'collection')
+          const on = page.name === n.name || (n.name === 'library' && (page.name === 'collection' || page.name === 'artist'))
           return (
             <button key={n.name} onClick={() => setPage({ name: n.name } as Page)}
               className={'flex items-center gap-3 rounded-md px-3 py-2 text-sm ' + (on ? 'bg-white/10 text-white' : 'text-white/60 hover:text-white')}>

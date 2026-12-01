@@ -8,6 +8,7 @@ import type { Track } from '../types'
 export function CollectionPage({ kind, id }: { kind: 'playlist' | 'album'; id: string }) {
   const [data, setData] = useState<{ title: string; subtitle: string; cover: string; tracks: Track[] } | null>(null)
   const [err, setErr] = useState('')
+  const saved = useStore((s) => s.savedAlbums.some((x) => x.id === id))
 
   useEffect(() => {
     setData(null); setErr('')
@@ -36,6 +37,16 @@ export function CollectionPage({ kind, id }: { kind: 'playlist' | 'album'; id: s
               useStore.getState().playQueue(data.tracks, Math.floor(Math.random() * data.tracks.length))
             }} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-2 text-sm">
               <Icon name="shuffle" size={18} /> Aleatório
+            </button>
+            {kind === 'album' && (
+              <button onClick={() => st.toggleSaveAlbum({ type: 'album', id, title: data.title, subtitle: data.subtitle, cover: data.cover })}
+                className={'flex items-center gap-2 rounded-full border px-5 py-2 text-sm ' + (saved ? 'border-accent text-accent' : 'border-white/30')}>
+                <Icon name={saved ? 'check' : 'plus'} size={18} /> {saved ? 'Na biblioteca' : 'Salvar'}
+              </button>
+            )}
+            <button onClick={() => { navigator.clipboard.writeText(kind === 'album' ? 'https://music.youtube.com/browse/' + id : 'https://music.youtube.com/playlist?list=' + id.replace(/^VL/, '')); st.showToast('Link copiado') }}
+              className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-2 text-sm">
+              <Icon name="copy" size={18} /> Copiar link
             </button>
           </div>
         </div>

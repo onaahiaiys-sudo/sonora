@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { engine } from './player/engine'
 import { api, storage } from './api'
-import type { Page, Track, Playlist } from './types'
+import type { Page, Track, Playlist, Collection, Stats, UpdateInfo } from './types'
 
 type Repeat = 'off' | 'all' | 'one'
 
@@ -39,6 +39,14 @@ interface State {
   notify: boolean
   gapless: boolean
   lastCrossfade: number
+  followed: Collection[]
+  savedAlbums: Collection[]
+  stats: Stats
+  lyricsSize: number
+  mini: boolean
+  toast: string
+  ctx: { x: number; y: number; track: Track } | null
+  update: UpdateInfo | null
   sleepAt: number | null
   sleepEnd: boolean
   error: string
@@ -80,6 +88,17 @@ interface State {
   addToPlaylist(id: string, t: Track): void
   removeFromPlaylist(id: string, videoId: string): void
   saveQueueAsPlaylist(): string | null
+  reorderPlaylist(id: string, from: number, to: number): void
+  setPlaylistMeta(id: string, patch: Partial<Pick<Playlist, 'name' | 'description'>>): void
+  syncPlaylistToYt(id: string): Promise<void>
+  toggleFollow(a: Collection, channelId?: string): void
+  toggleSaveAlbum(c: Collection): void
+  startRadio(t: Track): void
+  showToast(m: string): void
+  setCtx(c: State['ctx']): void
+  setLyricsSize(n: number): void
+  setMini(v: boolean): void
+  setUpdate(u: UpdateInfo | null): void
 }
 
 const shuffled = <T,>(a: T[]) => {
@@ -90,6 +109,7 @@ const shuffled = <T,>(a: T[]) => {
 const uid = () => Math.random().toString(36).slice(2, 9)
 const applyAccent = (hex: string) => document.documentElement.style.setProperty('--color-accent', hex)
 
+let toastTimer: any = null
 let sleepTimer: any = null
 let fadeTimer: any = null
 let lastSaveBucket = -1
@@ -98,14 +118,31 @@ export const useStore = create<State>((set, get) => {
   // Crossfade efetivo: sem crossfade, "sem pausas" usa uma transição curtinha para esconder a lacuna
   const effFade = () => { const { crossfade, gapless } = get(); return crossfade > 0 ? crossfade : gapless ? 0.6 : 0 }
   const saveSettings = () => {
-    const { volume, crossfade, shuffle, repeat, videoMode, rate, accent, explicit, autoplay, compact, openNowOnPlay, notify, gapless } = get()
-    storage.set('settings', { volume, crossfade, shuffle, repeat, videoMode, rate, accent, explicit, autoplay, compact, openNowOnPlay, notify, gapless })
+    const { volume, crossfade, shuffle, repeat, videoMode, rate, accent, explicit, autoplay, compact, openNowOnPlay, notify, gapless, lyricsSize } = get()
+    storage.set('settings', { volume, crossfade, shuffle, repeat, videoMode, rate, accent, lyricsSize, explicit, autoplay, compact, openNowOnPlay, notify, gapless })
   }
   const saveSession = () => {
     const { queue, index, position } = get()
     storage.set('session', { queue: queue.slice(0, 300), index, position })
   }
   const savePlaylists = (playlists: Playlist[]) => { set({ playlists }); storage.set('playlists', playlists) }
+  const showToast = (m: string) => {
+    set({ toast: m })
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => set({ toast: '' }), 3200)
+  }
+  const recordPlay = (t: Track) => {
+    const st = get().stats
+    const tracks = { ...st.tracks }
+    tracks[t.videoId] = { t, n: (tracks[t.videoId]?.n || 0) + 1 }
+    const keys = Object.keys(tracks)
+    if (keys.length > 800) keys.sort((a, b) => tracks[a].n - tracks[b].n).slice(0, 200).forEach((k) => delete tracks[k])
+    const artists = { ...st.artists }
+    const a = (t.artist || '').split(',')[0].trim()
+    if (a) artists[a] = (artists[a] || 0) + 1
+    const stats = { plays: st.plays + 1, seconds: st.seconds + (t.duration || 0), tracks, artists }
+    set({ stats }); storage.set('stats', stats)
+  }
 
   // Mantém sempre alguns itens "a seguir": quando a fila acaba, o YouTube Music sugere mais (rádio)
   const ensureUpcoming = async () => {
@@ -131,6 +168,7 @@ export const useStore = create<State>((set, get) => {
     const history = [t, ...get().history.filter((h) => h.videoId !== t.videoId)].slice(0, 100)
     set({ history })
     storage.set('history', history)
+    recordPlay(t)
     if (get().notify && 'Notification' in window) {
       try { new Notification(t.title, { body: t.artist, icon: t.cover || undefined, silent: true }) } catch {}
     }
@@ -161,7 +199,9 @@ export const useStore = create<State>((set, get) => {
     queue: [], index: -1, loaded: false, playing: false, position: 0, duration: 0,
     volume: 80, prevVolume: 80, crossfade: 6, rate: 1, shuffle: false, repeat: 'off', videoMode: false,
     queueOpen: false, nowOpen: false, liked: [], history: [], playlists: [],
-    accent: ACCENTS.Violeta, explicit: true, autoplay: true, compact: false, openNowOnPlay: false, notify: false, gapless: true, lastCrossfade: 6, sleepAt: null, sleepEnd: false, error: '', fetching: false,
+    accent: ACCENTS.Violeta, explicit: true, autoplay: true, compact: false, openNowOnPlay: false, notify: false, gapless: true, lastCrossfade: 6,
+    followed: [], savedAlbums: [], stats: { plays: 0, seconds: 0, tracks: {}, artists: {} },
+    lyricsSize: 26, mini: false, toast: '', ctx: null, update: null, sleepAt: null, sleepEnd: false, error: '', fetching: false,
 
     async boot() {
       const s = await storage.get<any>('settings', {})
@@ -169,9 +209,12 @@ export const useStore = create<State>((set, get) => {
       const history = await storage.get<Track[]>('history', [])
       const playlists = await storage.get<Playlist[]>('playlists', [])
       const sess = await storage.get<any>('session', null)
+      const followed = await storage.get<Collection[]>('followed', [])
+      const savedAlbums = await storage.get<Collection[]>('savedAlbums', [])
+      const stats = await storage.get<Stats>('stats', { plays: 0, seconds: 0, tracks: {}, artists: {} })
       const volume = s.volume ?? 80, crossfade = s.crossfade ?? 6, rate = s.rate ?? 1, accent = s.accent ?? ACCENTS.Violeta
       engine.setMaster(volume); engine.setRate(rate); applyAccent(accent)
-      set({ volume, prevVolume: volume || 80, crossfade, lastCrossfade: crossfade || 6, rate, accent, explicit: s.explicit ?? true, autoplay: s.autoplay ?? true, compact: !!s.compact, openNowOnPlay: !!s.openNowOnPlay, notify: !!s.notify, gapless: s.gapless ?? true, shuffle: !!s.shuffle, repeat: s.repeat ?? 'off', videoMode: !!s.videoMode, liked, history, playlists })
+      set({ volume, prevVolume: volume || 80, crossfade, lastCrossfade: crossfade || 6, rate, accent, followed, savedAlbums, stats, lyricsSize: s.lyricsSize ?? 26, explicit: s.explicit ?? true, autoplay: s.autoplay ?? true, compact: !!s.compact, openNowOnPlay: !!s.openNowOnPlay, notify: !!s.notify, gapless: s.gapless ?? true, shuffle: !!s.shuffle, repeat: s.repeat ?? 'off', videoMode: !!s.videoMode, liked, history, playlists })
       engine.setCrossfade(effFade())
       // Retoma de onde parou (sem tocar sozinho)
       if (sess?.queue?.length && sess.index >= 0) {
@@ -322,15 +365,70 @@ export const useStore = create<State>((set, get) => {
     createPlaylist(name, tracks = []) {
       const p: Playlist = { id: uid(), name: name.trim() || 'Nova playlist', tracks }
       savePlaylists([...get().playlists, p])
+      showToast('Playlist “' + p.name + '” criada')
       return p.id
     },
     deletePlaylist: (id) => savePlaylists(get().playlists.filter((p) => p.id !== id)),
     renamePlaylist: (id, name) => savePlaylists(get().playlists.map((p) => (p.id === id ? { ...p, name: name.trim() || p.name } : p))),
     addToPlaylist(id, t) {
-      savePlaylists(get().playlists.map((p) => (p.id === id && !p.tracks.some((x) => x.videoId === t.videoId) ? { ...p, tracks: [...p.tracks, t] } : p)))
+      const p = get().playlists.find((x) => x.id === id)
+      if (!p || p.tracks.some((x) => x.videoId === t.videoId)) return
+      savePlaylists(get().playlists.map((x) => (x.id === id ? { ...x, tracks: [...x.tracks, t] } : x)))
+      showToast('Adicionada a “' + p.name + '”')
+      if (p.ytId && get().connected) api.ytAdd(p.ytId, [t.videoId]).catch(() => showToast('Não foi possível atualizar no YouTube Music.'))
     },
-    removeFromPlaylist: (id, videoId) =>
-      savePlaylists(get().playlists.map((p) => (p.id === id ? { ...p, tracks: p.tracks.filter((x) => x.videoId !== videoId) } : p))),
+    removeFromPlaylist(id, videoId) {
+      const p = get().playlists.find((x) => x.id === id)
+      savePlaylists(get().playlists.map((x) => (x.id === id ? { ...x, tracks: x.tracks.filter((t) => t.videoId !== videoId) } : x)))
+      if (p?.ytId && get().connected) api.ytRemove(p.ytId, [videoId]).catch(() => showToast('Não foi possível atualizar no YouTube Music.'))
+    },
+    reorderPlaylist(id, from, to) {
+      savePlaylists(get().playlists.map((p) => {
+        if (p.id !== id || from === to) return p
+        const t = [...p.tracks]
+        const [m] = t.splice(from, 1)
+        t.splice(to, 0, m)
+        return { ...p, tracks: t }
+      }))
+    },
+    setPlaylistMeta: (id, patch) => savePlaylists(get().playlists.map((p) => (p.id === id ? { ...p, ...patch, name: (patch.name ?? p.name).trim() || p.name } : p))),
+    async syncPlaylistToYt(id) {
+      const p = get().playlists.find((x) => x.id === id)
+      if (!p) return
+      if (!get().connected) return showToast('Conecte o YouTube Music em Ajustes primeiro.')
+      try {
+        showToast('Enviando para o YouTube Music…')
+        const ytId = await api.ytCreate(p.name, p.tracks.map((t) => t.videoId))
+        if (!ytId) throw new Error('o YouTube não devolveu o código da playlist')
+        savePlaylists(get().playlists.map((x) => (x.id === id ? { ...x, ytId } : x)))
+        showToast('Playlist criada no YouTube Music.')
+      } catch (e: any) { showToast('Não foi possível criar no YouTube Music: ' + e.message) }
+    },
+
+    toggleFollow(a, channelId) {
+      const has = get().followed.some((x) => x.id === a.id)
+      const followed = has ? get().followed.filter((x) => x.id !== a.id) : [...get().followed, a]
+      set({ followed }); storage.set('followed', followed)
+      showToast(has ? 'Deixou de seguir ' + a.title : 'Seguindo ' + a.title)
+      if (get().connected) api.subscribe(channelId || a.id, !has).catch((e) => console.warn('seguir no YT falhou', e))
+    },
+    toggleSaveAlbum(c) {
+      const has = get().savedAlbums.some((x) => x.id === c.id)
+      const savedAlbums = has ? get().savedAlbums.filter((x) => x.id !== c.id) : [...get().savedAlbums, c]
+      set({ savedAlbums }); storage.set('savedAlbums', savedAlbums)
+      showToast(has ? 'Removido da biblioteca' : 'Salvo na biblioteca')
+    },
+    startRadio(t) {
+      showToast('Iniciando rádio…')
+      api.upNext(t.videoId)
+        .then((more) => get().playQueue([t, ...more.filter((x) => x.videoId !== t.videoId)], 0))
+        .catch(() => showToast('Não foi possível iniciar a rádio.'))
+    },
+    showToast,
+    setCtx: (ctx) => set({ ctx }),
+    setLyricsSize(n) { set({ lyricsSize: n }); saveSettings() },
+    setMini(v) { set({ mini: v, nowOpen: false }); api.mini(v).catch(() => {}) },
+    setUpdate: (update) => set({ update }),
     saveQueueAsPlaylist() {
       const { queue } = get()
       if (!queue.length) return null
