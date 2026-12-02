@@ -28,7 +28,7 @@ export function NowPlaying() {
             )}
             <div className="mt-6">
               <div className="text-2xl font-bold">{t.title}</div>
-              <ArtistLink name={t.artist} className="text-white/60" />
+              <ArtistLink name={t.artist} id={t.artistId} className="text-white/60" />
               <div className="mt-4 inline-flex rounded-full bg-white/10 p-1 text-sm">
                 <button onClick={() => setVideoMode(false)} className={'rounded-full px-4 py-1 ' + (!videoMode ? 'bg-white text-black' : '')}>Áudio</button>
                 <button onClick={() => setVideoMode(true)} className={'rounded-full px-4 py-1 ' + (videoMode ? 'bg-white text-black' : '')}>Vídeo</button>
