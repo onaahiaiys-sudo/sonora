@@ -21,6 +21,11 @@ contextBridge.exposeInMainWorld('sonora', {
     subscribe: (id, on) => inv('yt:subscribe', id, on),
   },
   lyrics: (q) => inv('lyrics:get', q),
+  local: {
+    pick: () => inv('local:pick'),
+    pickFolder: () => inv('local:pickFolder'),
+    register: (paths) => inv('local:register', paths),
+  },
   app: {
     info: () => inv('app:info'),
     setAutostart: (on) => inv('app:setAutostart', on),

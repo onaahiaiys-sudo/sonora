@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, session, shell, Tray, Menu, nativeImage } = require('electron')
+const { app, BrowserWindow, ipcMain, session, shell, Tray, Menu, nativeImage, dialog } = require('electron')
 const path = require('path')
 const { startServer } = require('./server')
 const store = require('./store')
 const yt = require('./ytmusic')
 const lyrics = require('./lyrics')
+const local = require('./local')
 
 const REPO = 'onaahiaiys-sudo/sonora' // usado só para avisar de versões novas
 
@@ -124,6 +125,17 @@ handle('yt:remove', (id, ids) => yt.ytRemove(id, ids))
 handle('yt:subscribe', (id, on) => yt.subscribe(id, on))
 handle('lyrics:get', (q) => lyrics.get(q, yt))
 
+// ---------- arquivos locais ----------
+handle('local:pick', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Áudio', extensions: local.AUDIO_EXT }] })
+  return r.canceled ? [] : local.build(r.filePaths)
+})
+handle('local:pickFolder', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+  return r.canceled ? [] : local.build(await local.scan(r.filePaths[0]))
+})
+handle('local:register', async (paths) => { local.register(Array.isArray(paths) ? paths : []); return true })
+
 // ---------- app ----------
 const cmpVer = (a, b) => {
   const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number)
@@ -170,5 +182,5 @@ ipcMain.handle('store:set', (_e, k, v) => { store.set(k, v) })
 
 app.on('second-instance', showWin)
 app.on('before-quit', () => { quitting = true })
-app.whenReady().then(createWindow)
+app.whenReady().then(() => { local.start(); createWindow() })
 app.on('window-all-closed', () => { if (quitting || !store.get('closeToTray', false)) app.quit() })

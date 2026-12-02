@@ -24,6 +24,7 @@ export function ContextMenu() {
 
   if (!ctx) return null
   const t = ctx.track
+  const yt = t.provider !== 'local'
   const st = useStore.getState()
   const isLiked = liked.some((x) => x.videoId === t.videoId)
   const artist = t.artist.split(',')[0].trim()
@@ -41,14 +42,14 @@ export function ContextMenu() {
       <Item icon="play" label="Tocar agora" onClick={() => st.playQueue([t], 0)} />
       <Item icon="queue" label="Tocar a seguir" onClick={() => { st.enqueue(t, 'next'); st.showToast('Vai tocar a seguir') }} />
       <Item icon="plus" label="Adicionar à fila" onClick={() => { st.enqueue(t, 'end'); st.showToast('Adicionada à fila') }} />
-      <Item icon="radio" label="Iniciar rádio" onClick={() => st.startRadio(t)} />
+      {yt && <Item icon="radio" label="Iniciar rádio" onClick={() => st.startRadio(t)} />}
       <div className="my-1 border-t border-white/10" />
-      {t.artistId
+      {yt && (t.artistId
         ? <Item icon="person" label={'Ir para ' + artist} onClick={() => st.setPage({ name: 'artist', id: t.artistId! })} />
-        : <Item icon="person" label={'Buscar ' + artist} onClick={() => st.setPage({ name: 'search', q: artist })} />}
-      {t.albumId && <Item icon="album" label="Ir para o álbum" onClick={() => st.setPage({ name: 'collection', kind: 'album', id: t.albumId! })} />}
+        : <Item icon="person" label={'Buscar ' + artist} onClick={() => st.setPage({ name: 'search', q: artist })} />)}
+      {yt && t.albumId && <Item icon="album" label="Ir para o álbum" onClick={() => st.setPage({ name: 'collection', kind: 'album', id: t.albumId! })} />}
       <Item icon={isLiked ? 'heartFill' : 'heart'} label={isLiked ? 'Remover das curtidas' : 'Curtir'} onClick={() => st.toggleLike(t)} />
-      <Item icon="copy" label="Copiar link" onClick={() => { navigator.clipboard.writeText(ytLink(t)); st.showToast('Link copiado') }} />
+      {yt && <Item icon="copy" label="Copiar link" onClick={() => { navigator.clipboard.writeText(ytLink(t)); st.showToast('Link copiado') }} />}
       {playlists.length > 0 && (
         <>
           <div className="my-1 border-t border-white/10" />

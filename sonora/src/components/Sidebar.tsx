@@ -3,11 +3,12 @@ import { useStore } from '../store'
 import { Icon } from './Icon'
 import type { Page } from '../types'
 
-const NAV: { name: 'home' | 'explore' | 'search' | 'library' | 'liked' | 'stats' | 'settings'; label: string; icon: string }[] = [
+const NAV: { name: 'home' | 'explore' | 'search' | 'library' | 'local' | 'liked' | 'stats' | 'settings'; label: string; icon: string }[] = [
   { name: 'home', label: 'Início', icon: 'home' },
   { name: 'explore', label: 'Explorar', icon: 'explore' },
   { name: 'search', label: 'Buscar', icon: 'search' },
   { name: 'library', label: 'Biblioteca', icon: 'library' },
+  { name: 'local', label: 'Arquivos locais', icon: 'folder' },
   { name: 'liked', label: 'Curtidas', icon: 'heart' },
   { name: 'stats', label: 'Seu resumo', icon: 'chart' },
   { name: 'settings', label: 'Ajustes', icon: 'settings' },

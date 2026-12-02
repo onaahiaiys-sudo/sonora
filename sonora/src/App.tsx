@@ -17,6 +17,7 @@ import { CollectionPage } from './pages/Collection'
 import { ArtistPage } from './pages/Artist'
 import { PlaylistPage } from './pages/Playlist'
 import { Liked } from './pages/Liked'
+import { Local } from './pages/Local'
 import { Stats } from './pages/Stats'
 import { Settings } from './pages/Settings'
 
@@ -86,6 +87,7 @@ export default function App() {
           {page.name === 'explore' && <Explore />}
           {page.name === 'search' && <Search key={page.q || ''} />}
           {page.name === 'library' && <Library />}
+          {page.name === 'local' && <Local />}
           {page.name === 'liked' && <Liked />}
           {page.name === 'stats' && <Stats />}
           {page.name === 'settings' && <Settings />}

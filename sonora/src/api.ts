@@ -30,6 +30,9 @@ export const api = {
   ytRemove: (id: string, ids: string[]) => call<void>(s().yt.ytRemove(id, ids)),
   lyrics: (q: { title: string; artist: string; album?: string; duration?: number; videoId: string }) =>
     call<Lyrics>(s().lyrics(q)),
+  localPick: () => call<Track[]>(s().local.pick()),
+  localPickFolder: () => call<Track[]>(s().local.pickFolder()),
+  localRegister: (paths: string[]) => call<boolean>(s().local.register(paths)),
   appInfo: () => call<{ version: string; autostart: boolean; closeToTray: boolean }>(s().app.info()),
   setAutostart: (on: boolean) => call<boolean>(s().app.setAutostart(on)),
   setCloseToTray: (on: boolean) => call<boolean>(s().app.setCloseToTray(on)),

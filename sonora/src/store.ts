@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { engine } from './player/engine'
 import { api, storage } from './api'
-import type { Page, Track, Playlist, Collection, Stats, UpdateInfo } from './types'
+import type { Page, Track, Playlist, Collection, Stats, UpdateInfo, Eq } from './types'
+import { DEFAULT_EQ } from './eq'
 
 type Repeat = 'off' | 'all' | 'one'
 
@@ -39,6 +40,8 @@ interface State {
   notify: boolean
   gapless: boolean
   lastCrossfade: number
+  eq: Eq
+  localLibrary: Track[]
   followed: Collection[]
   savedAlbums: Collection[]
   stats: Stats
@@ -57,7 +60,7 @@ interface State {
   setConnected(c: boolean): void
   playQueue(tracks: Track[], start?: number): void
   playIndex(i: number): void
-  advance(auto: boolean): boolean
+  advance(auto: boolean, ended?: boolean): boolean
   next(): void
   prev(): void
   togglePlay(): void
@@ -97,6 +100,9 @@ interface State {
   showToast(m: string): void
   setCtx(c: State['ctx']): void
   setLyricsSize(n: number): void
+  setEq(patch: Partial<Eq>): void
+  importLocal(kind: 'files' | 'folder'): Promise<void>
+  removeLocal(id: string): void
   setMini(v: boolean): void
   setUpdate(u: UpdateInfo | null): void
 }
@@ -118,8 +124,8 @@ export const useStore = create<State>((set, get) => {
   // Crossfade efetivo: sem crossfade, "sem pausas" usa uma transição curtinha para esconder a lacuna
   const effFade = () => { const { crossfade, gapless } = get(); return crossfade > 0 ? crossfade : gapless ? 0.6 : 0 }
   const saveSettings = () => {
-    const { volume, crossfade, shuffle, repeat, videoMode, rate, accent, explicit, autoplay, compact, openNowOnPlay, notify, gapless, lyricsSize } = get()
-    storage.set('settings', { volume, crossfade, shuffle, repeat, videoMode, rate, accent, lyricsSize, explicit, autoplay, compact, openNowOnPlay, notify, gapless })
+    const { volume, crossfade, shuffle, repeat, videoMode, rate, accent, explicit, autoplay, compact, openNowOnPlay, notify, gapless, lyricsSize, eq } = get()
+    storage.set('settings', { volume, crossfade, shuffle, repeat, videoMode, rate, accent, lyricsSize, eq, explicit, autoplay, compact, openNowOnPlay, notify, gapless })
   }
   const saveSession = () => {
     const { queue, index, position } = get()
@@ -147,7 +153,7 @@ export const useStore = create<State>((set, get) => {
   // Mantém sempre alguns itens "a seguir": quando a fila acaba, o YouTube Music sugere mais (rádio)
   const ensureUpcoming = async () => {
     const { queue, index, fetching, repeat, autoplay } = get()
-    if (!autoplay || fetching || repeat === 'all' || queue.length - index - 1 >= 3) return
+    if (!autoplay || fetching || repeat === 'all' || queue[queue.length - 1]?.provider === 'local' || queue.length - index - 1 >= 3) return
     const last = queue[queue.length - 1]
     if (!last) return
     set({ fetching: true })
@@ -182,7 +188,7 @@ export const useStore = create<State>((set, get) => {
       if (b !== lastSaveBucket) { lastSaveBucket = b; saveSession() }
     },
     onPlaying: (playing) => set({ playing }),
-    onEnded: () => { if (!get().advance(false)) set({ playing: false }) },
+    onEnded: () => { if (!get().advance(false, true)) set({ playing: false }) },
     onNearEnd: () => get().advance(true),
     onError: (code) => {
       const msg = code === 101 || code === 150 || code === 153
@@ -200,7 +206,7 @@ export const useStore = create<State>((set, get) => {
     volume: 80, prevVolume: 80, crossfade: 6, rate: 1, shuffle: false, repeat: 'off', videoMode: false,
     queueOpen: false, nowOpen: false, liked: [], history: [], playlists: [],
     accent: ACCENTS.Violeta, explicit: true, autoplay: true, compact: false, openNowOnPlay: false, notify: false, gapless: true, lastCrossfade: 6,
-    followed: [], savedAlbums: [], stats: { plays: 0, seconds: 0, tracks: {}, artists: {} },
+    eq: DEFAULT_EQ, localLibrary: [], followed: [], savedAlbums: [], stats: { plays: 0, seconds: 0, tracks: {}, artists: {} },
     lyricsSize: 26, mini: false, toast: '', ctx: null, update: null, sleepAt: null, sleepEnd: false, error: '', fetching: false,
 
     async boot() {
@@ -212,9 +218,16 @@ export const useStore = create<State>((set, get) => {
       const followed = await storage.get<Collection[]>('followed', [])
       const savedAlbums = await storage.get<Collection[]>('savedAlbums', [])
       const stats = await storage.get<Stats>('stats', { plays: 0, seconds: 0, tracks: {}, artists: {} })
+      const localLibrary = await storage.get<Track[]>('localLibrary', [])
+      const eq: Eq = { ...DEFAULT_EQ, ...(s.eq || {}) }
+      // reabre o acesso aos arquivos locais usados (fila, playlists, curtidas…)
+      const paths = new Set<string>()
+      ;[...localLibrary, ...(sess?.queue || []), ...liked, ...history, ...playlists.flatMap((p) => p.tracks)].forEach((t: Track) => { if (t?.path) paths.add(t.path) })
+      if (paths.size) await api.localRegister([...paths]).catch(() => {})
+      engine.setEq(eq)
       const volume = s.volume ?? 80, crossfade = s.crossfade ?? 6, rate = s.rate ?? 1, accent = s.accent ?? ACCENTS.Violeta
       engine.setMaster(volume); engine.setRate(rate); applyAccent(accent)
-      set({ volume, prevVolume: volume || 80, crossfade, lastCrossfade: crossfade || 6, rate, accent, followed, savedAlbums, stats, lyricsSize: s.lyricsSize ?? 26, explicit: s.explicit ?? true, autoplay: s.autoplay ?? true, compact: !!s.compact, openNowOnPlay: !!s.openNowOnPlay, notify: !!s.notify, gapless: s.gapless ?? true, shuffle: !!s.shuffle, repeat: s.repeat ?? 'off', videoMode: !!s.videoMode, liked, history, playlists })
+      set({ volume, prevVolume: volume || 80, crossfade, lastCrossfade: crossfade || 6, rate, accent, eq, localLibrary, followed, savedAlbums, stats, lyricsSize: s.lyricsSize ?? 26, explicit: s.explicit ?? true, autoplay: s.autoplay ?? true, compact: !!s.compact, openNowOnPlay: !!s.openNowOnPlay, notify: !!s.notify, gapless: s.gapless ?? true, shuffle: !!s.shuffle, repeat: s.repeat ?? 'off', videoMode: !!s.videoMode, liked, history, playlists })
       engine.setCrossfade(effFade())
       // Retoma de onde parou (sem tocar sozinho)
       if (sess?.queue?.length && sess.index >= 0) {
@@ -244,7 +257,7 @@ export const useStore = create<State>((set, get) => {
     },
     playIndex: (i) => start(i, false),
 
-    advance(auto) {
+    advance(auto, ended = false) {
       const { queue, index, repeat, sleepEnd, explicit } = get()
       if (sleepEnd) {
         if (auto) return false // deixa a faixa terminar; o app para quando ela acabar
@@ -252,13 +265,14 @@ export const useStore = create<State>((set, get) => {
         return false
       }
       let n = index + 1
-      if (repeat === 'one' && auto) n = index
+      if (repeat === 'one' && (auto || ended)) n = index
       else if (n >= queue.length) {
         if (repeat === 'all' && queue.length) n = 0
         else return false
       }
       while (n < queue.length && !explicit && queue[n].explicit) n++
       if (n >= queue.length) return false
+      if (auto && n !== index && queue[n].provider === 'local') return false // arquivo local entra quando a faixa acabar
       start(n, auto && effFade() > 0)
       return true
     },
@@ -351,7 +365,7 @@ export const useStore = create<State>((set, get) => {
       const was = get().isLiked(t)
       const liked = was ? get().liked.filter((x) => x.videoId !== t.videoId) : [t, ...get().liked]
       set({ liked }); storage.set('liked', liked)
-      if (get().connected) api.like(t.videoId, !was).catch((e) => console.warn('curtir no YT falhou', e))
+      if (get().connected && t.provider !== 'local') api.like(t.videoId, !was).catch((e) => console.warn('curtir no YT falhou', e))
     },
     mergeLiked(tracks) {
       const have = new Set(get().liked.map((x) => x.videoId))
@@ -375,12 +389,12 @@ export const useStore = create<State>((set, get) => {
       if (!p || p.tracks.some((x) => x.videoId === t.videoId)) return
       savePlaylists(get().playlists.map((x) => (x.id === id ? { ...x, tracks: [...x.tracks, t] } : x)))
       showToast('Adicionada a “' + p.name + '”')
-      if (p.ytId && get().connected) api.ytAdd(p.ytId, [t.videoId]).catch(() => showToast('Não foi possível atualizar no YouTube Music.'))
+      if (p.ytId && get().connected && t.provider !== 'local') api.ytAdd(p.ytId, [t.videoId]).catch(() => showToast('Não foi possível atualizar no YouTube Music.'))
     },
     removeFromPlaylist(id, videoId) {
       const p = get().playlists.find((x) => x.id === id)
       savePlaylists(get().playlists.map((x) => (x.id === id ? { ...x, tracks: x.tracks.filter((t) => t.videoId !== videoId) } : x)))
-      if (p?.ytId && get().connected) api.ytRemove(p.ytId, [videoId]).catch(() => showToast('Não foi possível atualizar no YouTube Music.'))
+      if (p?.ytId && get().connected && !videoId.startsWith('local:')) api.ytRemove(p.ytId, [videoId]).catch(() => showToast('Não foi possível atualizar no YouTube Music.'))
     },
     reorderPlaylist(id, from, to) {
       savePlaylists(get().playlists.map((p) => {
@@ -398,7 +412,7 @@ export const useStore = create<State>((set, get) => {
       if (!get().connected) return showToast('Conecte o YouTube Music em Ajustes primeiro.')
       try {
         showToast('Enviando para o YouTube Music…')
-        const ytId = await api.ytCreate(p.name, p.tracks.map((t) => t.videoId))
+        const ytId = await api.ytCreate(p.name, p.tracks.filter((t) => t.provider !== 'local').map((t) => t.videoId))
         if (!ytId) throw new Error('o YouTube não devolveu o código da playlist')
         savePlaylists(get().playlists.map((x) => (x.id === id ? { ...x, ytId } : x)))
         showToast('Playlist criada no YouTube Music.')
@@ -419,6 +433,7 @@ export const useStore = create<State>((set, get) => {
       showToast(has ? 'Removido da biblioteca' : 'Salvo na biblioteca')
     },
     startRadio(t) {
+      if (t.provider === 'local') return showToast('A rádio só existe para músicas do YouTube Music.')
       showToast('Iniciando rádio…')
       api.upNext(t.videoId)
         .then((more) => get().playQueue([t, ...more.filter((x) => x.videoId !== t.videoId)], 0))
@@ -427,6 +442,26 @@ export const useStore = create<State>((set, get) => {
     showToast,
     setCtx: (ctx) => set({ ctx }),
     setLyricsSize(n) { set({ lyricsSize: n }); saveSettings() },
+    setEq(patch) {
+      const eq = { ...get().eq, ...patch }
+      engine.setEq(eq); set({ eq }); saveSettings()
+    },
+    async importLocal(kind) {
+      try {
+        showToast('Lendo os arquivos…')
+        const tracks = await (kind === 'files' ? api.localPick() : api.localPickFolder())
+        if (!tracks.length) return set({ toast: '' })
+        const have = new Set(get().localLibrary.map((t) => t.id))
+        const add = tracks.filter((t) => !have.has(t.id))
+        const localLibrary = [...get().localLibrary, ...add]
+        set({ localLibrary }); storage.set('localLibrary', localLibrary)
+        showToast(add.length ? `${add.length} música${add.length > 1 ? 's' : ''} adicionada${add.length > 1 ? 's' : ''}` : 'Essas músicas já estavam na lista')
+      } catch (e: any) { showToast('Não foi possível ler os arquivos: ' + e.message) }
+    },
+    removeLocal(id) {
+      const localLibrary = get().localLibrary.filter((t) => t.id !== id)
+      set({ localLibrary }); storage.set('localLibrary', localLibrary)
+    },
     setMini(v) { set({ mini: v, nowOpen: false }); api.mini(v).catch(() => {}) },
     setUpdate: (update) => set({ update }),
     saveQueueAsPlaylist() {

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, storage } from '../api'
 import { useStore, ACCENTS, RATES } from '../store'
+import { EQ_FREQS, EQ_LABELS, PRESETS } from '../eq'
 import type { UpdateInfo } from '../types'
 
 const KEYS: [string, string][] = [
@@ -38,6 +39,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 export function Settings() {
   const s = useStore()
+  const eq = s.eq
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [hw, setHw] = useState(true)
@@ -136,10 +138,53 @@ export function Settings() {
           </div>
         </Row>
         <div className="mt-3 rounded-lg bg-white/5 p-4 text-xs leading-relaxed text-white/50">
-          <b className="text-white/70">Qualidade, equalizador, normalização e áudio mono:</b> o áudio toca dentro do player oficial do YouTube,
-          que não permite ao app mexer no som. A qualidade (e o volume já nivelado) é decidida pelo YouTube, e assinar o YouTube Premium faz diferença.
-          Esses recursos só seriam possíveis em arquivos locais.
+          <b className="text-white/70">Qualidade do YouTube Music:</b> o áudio toca dentro do player oficial do YouTube, que decide a qualidade
+          (assinar o YouTube Premium faz diferença) e não deixa o app mexer no som. O equalizador, o mono e a normalização abaixo valem para
+          os <b className="text-white/70">arquivos locais</b>.
         </div>
+      </Section>
+
+      <Section title="Equalizador e áudio (arquivos locais)">
+        <Row title="Equalizador" desc="Só atua nas músicas da aba Arquivos locais.">
+          <Toggle on={eq.on} onChange={(v) => s.setEq({ on: v })} label="Equalizador" />
+        </Row>
+        <div className={'py-4 ' + (eq.on ? '' : 'opacity-50')}>
+          <div className="mb-4 flex items-center gap-3">
+            <span className="text-sm text-white/60">Predefinição</span>
+            <select value={PRESETS[eq.preset] ? eq.preset : 'Personalizado'} disabled={!eq.on}
+              onChange={(e) => PRESETS[e.target.value] && s.setEq({ preset: e.target.value, gains: PRESETS[e.target.value] })}
+              className="rounded-md bg-white/10 px-3 py-1.5 text-sm outline-none">
+              {Object.keys(PRESETS).map((p) => <option key={p} value={p} className="bg-[#1a1a21]">{p}</option>)}
+              {!PRESETS[eq.preset] && <option value="Personalizado" className="bg-[#1a1a21]">Personalizado</option>}
+            </select>
+            <button disabled={!eq.on} onClick={() => s.setEq({ preset: 'Plano', gains: PRESETS.Plano })} className="rounded-md bg-white/10 px-3 py-1.5 text-xs">Zerar</button>
+          </div>
+          <div className="flex items-end justify-between gap-1 rounded-lg bg-white/5 px-4 pb-3 pt-4">
+            <div className="flex h-[132px] flex-col justify-between pb-6 text-[10px] text-white/30"><span>+12 dB</span><span>0</span><span>−12 dB</span></div>
+            {EQ_FREQS.map((f, i) => (
+              <div key={f} className="flex flex-col items-center gap-1">
+                <span className="text-[10px] tabular-nums text-white/50">{eq.gains[i] > 0 ? '+' : ''}{eq.gains[i]}</span>
+                <input type="range" min={-12} max={12} step={1} value={eq.gains[i] || 0} disabled={!eq.on} aria-label={'Banda de ' + EQ_LABELS[i] + ' Hz'}
+                  onChange={(e) => { const g = [...eq.gains]; g[i] = Number(e.target.value); s.setEq({ gains: g, preset: 'Personalizado' }) }}
+                  style={{ writingMode: 'vertical-lr' as const, direction: 'rtl' as const, height: 104, width: 22 }} />
+                <span className="text-[10px] text-white/40">{EQ_LABELS[i]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <Row title="Áudio mono" desc="Faz os alto-falantes esquerdo e direito tocarem o mesmo áudio.">
+          <Toggle on={eq.mono} onChange={(v) => s.setEq({ mono: v })} label="Áudio mono" />
+        </Row>
+        <Row title="Normalizar o volume" desc="Aproxima o volume de músicas altas e baixas.">
+          <Toggle on={eq.normalize} onChange={(v) => s.setEq({ normalize: v })} label="Normalizar volume" />
+        </Row>
+        <Row title="Nível do volume" desc="Alto aumenta o volume e comprime o som; em Normal ou Baixo a qualidade fica preservada.">
+          <select value={eq.level} onChange={(e) => s.setEq({ level: e.target.value as any })} className="rounded-md bg-white/10 px-3 py-1.5 text-sm outline-none">
+            <option value="low" className="bg-[#1a1a21]">Baixo</option>
+            <option value="normal" className="bg-[#1a1a21]">Normal</option>
+            <option value="high" className="bg-[#1a1a21]">Alto</option>
+          </select>
+        </Row>
       </Section>
 
       <Section title="Compatibilidade">

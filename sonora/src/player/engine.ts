@@ -1,13 +1,16 @@
 /**
- * Motor de reprodução com dois "decks" (dois players do YouTube).
- * O crossfade acontece subindo o volume de um deck enquanto o outro desce (curva de potência igual).
+ * Motor de reprodução.
+ *  - YouTube Music: dois "decks" (dois players do YouTube) com crossfade por volume.
+ *  - Arquivos locais: <audio> + Web Audio (equalizador de 10 bandas, mono, normalização, nível).
  */
-import type { Track } from '../types'
+import type { Track, Eq } from '../types'
+import { EQ_FREQS, DEFAULT_EQ } from '../eq'
 
 declare global { interface Window { YT: any; onYouTubeIframeAPIReady?: () => void } }
 
 type Deck = { box: HTMLDivElement; player: any; gain: number; videoId: string | null }
 const ST = { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 }
+const LOCAL_PORT = 38212
 
 export interface EngineEvents {
   onTick(pos: number, dur: number): void
@@ -33,6 +36,8 @@ class Engine {
   master = 80
   crossfade = 6
   rate = 1
+  eq: Eq = DEFAULT_EQ
+
   private decks: Deck[] = []
   private cur = 0
   private ready: Promise<void> | null = null
@@ -42,12 +47,19 @@ class Engine {
   private rampTimer: any = null
   private token = 0
 
+  // arquivos locais
+  private local = false
+  private audio: HTMLAudioElement | null = null
+  private ac: AudioContext | null = null
+  private g: { pre: GainNode; filters: BiquadFilterNode[]; comp: DynamicsCompressorNode; mono: GainNode; master: GainNode } | null = null
+
+  constructor() { setInterval(() => this.tick(), 250) }
+
   init(host: HTMLElement) {
     if (this.ready) return this.ready
     this.ready = (async () => {
       await loadApi()
       this.decks = await Promise.all([0, 1].map((i) => this.makeDeck(host, i)))
-      setInterval(() => this.tick(), 250)
     })()
     return this.ready
   }
@@ -67,14 +79,14 @@ class Engine {
         events: {
           onReady: () => resolve(deck),
           onStateChange: (e: any) => this.onState(i, e.data),
-          onError: (e: any) => { if (i === this.cur) this.ev?.onError(e.data) },
+          onError: (e: any) => { if (i === this.cur && !this.local) this.ev?.onError(e.data) },
         },
       })
     })
   }
 
   private onState(i: number, s: number) {
-    if (i !== this.cur) return
+    if (this.local || i !== this.cur) return
     if (s === ST.PLAYING) {
       this.ev?.onPlaying(true)
       // Pede a maior qualidade. O YouTube tem a palavra final (a API desse método está descontinuada).
@@ -95,8 +107,77 @@ class Engine {
     try { return d?.player.getPlayerState() === ST.PLAYING } catch { return false }
   }
 
+  // ---------- arquivos locais ----------
+  private initLocal() {
+    if (this.audio) return
+    const audio = new Audio()
+    audio.crossOrigin = 'anonymous'
+    audio.preload = 'auto'
+    const ac = new AudioContext()
+    const src = ac.createMediaElementSource(audio)
+    const pre = ac.createGain()
+    const filters = EQ_FREQS.map((f, i) => {
+      const b = ac.createBiquadFilter()
+      b.type = i === 0 ? 'lowshelf' : i === EQ_FREQS.length - 1 ? 'highshelf' : 'peaking'
+      b.frequency.value = f
+      b.Q.value = 1.1
+      return b
+    })
+    const comp = ac.createDynamicsCompressor()
+    const mono = ac.createGain()
+    mono.channelInterpretation = 'speakers'
+    const master = ac.createGain()
+    let node: AudioNode = src
+    for (const n of [pre, ...filters, comp, mono, master]) { node.connect(n); node = n }
+    master.connect(ac.destination)
+
+    audio.onplaying = () => { if (this.local) this.ev?.onPlaying(true) }
+    audio.onpause = () => { if (this.local && !audio.ended) this.ev?.onPlaying(false) }
+    audio.onended = () => { if (this.local) this.ev?.onEnded() }
+    audio.onerror = () => { if (this.local) this.ev?.onError(0) }
+
+    this.audio = audio; this.ac = ac; this.g = { pre, filters, comp, mono, master }
+    this.applyGraph()
+  }
+
+  private applyGraph() {
+    if (!this.g) return
+    const { pre, filters, comp, mono, master } = this.g
+    const e = this.eq
+    filters.forEach((f, i) => { f.gain.value = e.on ? e.gains[i] || 0 : 0 })
+    pre.gain.value = e.level === 'low' ? 0.7 : e.level === 'high' ? 1.35 : 1
+    const useComp = e.normalize || e.level === 'high'
+    comp.threshold.value = useComp ? -26 : 0
+    comp.knee.value = useComp ? 24 : 0
+    comp.ratio.value = useComp ? 10 : 1
+    comp.attack.value = 0.004
+    comp.release.value = 0.25
+    mono.channelCount = e.mono ? 1 : 2
+    mono.channelCountMode = e.mono ? 'explicit' : 'max'
+    master.gain.value = this.master / 100
+  }
+
+  setEq(e: Eq) { this.eq = e; this.applyGraph() }
+
+  private async playLocal(track: Track, startAt: number) {
+    this.local = true // antes de pausar o YouTube, para ignorar os eventos dele
+    this.nearFired = true
+    this.initLocal()
+    const audio = this.audio!
+    this.finishRamp()
+    this.decks.forEach((d) => { try { d.player.pauseVideo() } catch {}; d.videoId = null })
+    this.ac!.resume()
+    audio.src = `http://127.0.0.1:${LOCAL_PORT}/f/${track.id.slice(6)}`
+    audio.playbackRate = this.rate
+    if (startAt > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = startAt }, { once: true })
+    try { await audio.play() } catch { this.ev?.onError(0) }
+  }
+
+  // ---------- reprodução ----------
   async play(track: Track, fade: boolean, startAt = 0) {
+    if (track.provider === 'local') return this.playLocal(track, startAt) // não depende da internet
     await this.ready
+    if (this.local) { this.local = false; this.audio?.pause() }
     this.nearFired = false
     const old = this.decks[this.cur]
     const wasPlaying = this.isPlaying(old)
@@ -151,18 +232,40 @@ class Engine {
     }
   }
 
-  pause() { this.finishRamp(); try { this.decks[this.cur].player.pauseVideo() } catch {} }
-  resume() { try { this.decks[this.cur].player.playVideo() } catch {} }
-  stop() { this.finishRamp(); this.decks.forEach((d) => { try { d.player.stopVideo() } catch {} }) }
-  seek(s: number) { this.finishRamp(); try { this.decks[this.cur].player.seekTo(s, true) } catch {} }
+  pause() {
+    if (this.local) return void this.audio?.pause()
+    this.finishRamp(); try { this.decks[this.cur].player.pauseVideo() } catch {}
+  }
+  resume() {
+    if (this.local) { this.ac?.resume(); return void this.audio?.play() }
+    try { this.decks[this.cur].player.playVideo() } catch {}
+  }
+  stop() {
+    if (this.local) return void this.audio?.pause()
+    this.finishRamp(); this.decks.forEach((d) => { try { d.player.stopVideo() } catch {} })
+  }
+  seek(s: number) {
+    if (this.local) { if (this.audio) this.audio.currentTime = s; return }
+    this.finishRamp(); try { this.decks[this.cur].player.seekTo(s, true) } catch {}
+  }
   setMaster(v: number) {
     this.master = v
     this.decks.forEach((d) => { try { d.player.setVolume(Math.round(v * d.gain)) } catch {} })
+    if (this.g) this.g.master.gain.value = v / 100
   }
   setCrossfade(s: number) { this.crossfade = s }
-  setRate(r: number) { this.rate = r; this.decks.forEach((d) => { try { d.player.setPlaybackRate(r) } catch {} }) }
+  setRate(r: number) {
+    this.rate = r
+    this.decks.forEach((d) => { try { d.player.setPlaybackRate(r) } catch {} })
+    if (this.audio) this.audio.playbackRate = r
+  }
 
   private tick() {
+    if (this.local) {
+      const a = this.audio
+      if (a && !a.paused) this.ev?.onTick(a.currentTime, isFinite(a.duration) ? a.duration : 0)
+      return
+    }
     const d = this.decks[this.cur]
     if (!d || !d.videoId) return
     let st = -1
